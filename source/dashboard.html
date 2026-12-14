@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>TempestBar</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;color:#eaf5ff;background:#121d2a;overflow:hidden}
+main{height:100%;width:100%;display:flex;flex-direction:column;overflow:hidden;background:#121d2a;position:relative;-webkit-user-select:none;user-select:none}
+#top,#foot{flex:none}
+#body{overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;flex:1;scrollbar-width:thin;scrollbar-color:#435672 transparent}
+#body::-webkit-scrollbar{width:5px}
+#body::-webkit-scrollbar-thumb{background:#435672;border-radius:6px}
+#foot{border-top:1px solid #2a3d50}
+svg{display:block;width:100%;height:auto;font-variant-numeric:tabular-nums}
+[data-cmd]{cursor:pointer;outline:none}
+[data-cmd]:hover text{fill:white;text-decoration:underline}
+[data-cmd]:hover path{stroke:#91dcff}
+[data-cmd]:focus-visible rect{stroke:#91dcff}
+#message{position:absolute;bottom:44px;left:50%;transform:translateX(-50%);background:#34536c;color:#fff;padding:8px 13px;white-space:nowrap;border-radius:9px;box-shadow:0 3px 12px #07142366;pointer-events:none}
+body.preview{background:#0b1320;display:flex;align-items:center;justify-content:center;padding:12px}
+.preview main{max-width:380px;max-height:981px;border-radius:16px;box-shadow:0 20px 55px #0006,0 0 0 1px #33465a}
+#previewOptions{position:absolute;inset:8px;overflow:auto;background:#1b2c3b;color:#fff;border:1px solid #384a5a;border-radius:12px;padding:20px}
+button{font:inherit;background:#325269;color:#fff;padding:11px;border:0;border-radius:8px;display:block;width:100%;margin:12px 0;cursor:pointer}
+button:hover{background:#466e89}
+@media(max-height:480px){#top{max-height:128px;overflow:auto}}
+#editor{height:100%;display:flex;flex-direction:column;background:#122030;font-size:13px}
+#editor[hidden],main.editing>#top,main.editing>#body,main.editing>#foot{display:none}
+#editor h1{font-size:20px;font-weight:650;letter-spacing:-.35px;margin:0}
+#editor header{padding:17px 16px 13px;background:linear-gradient(130deg,#224460,#15283c);border-bottom:1px solid #30465b}
+#editor .line{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#limit{font-weight:600;color:#94d8ff;background:#284b65;border:1px solid #446680;padding:3px 8px;border-radius:9px}
+#barPreview{display:flex;justify-content:center;align-items:center;gap:6px;border-radius:9px;background:#0b1622;margin:12px 0 7px;padding:10px 6px;min-height:40px;overflow:auto;font-weight:550;font-variant-numeric:tabular-nums}
+#barValues{white-space:pre;flex:none}
+#barPreview svg{height:17px;width:17px;flex:none}
+#barPreview svg[hidden]{display:none}
+#legend{color:#b3c9dc;font-size:11px;text-align:center;min-height:14px}
+#editor .section{padding:12px 14px 15px;overflow-y:auto;min-height:0;flex:1}
+#editor button{border-radius:8px;margin:0;padding:0;background:#203548;line-height:1.15;font-weight:500;min-height:33px;width:auto}
+#editor button:enabled:hover{background:#355470}
+#editor button:focus-visible{outline:2px solid #8bd4ff;outline-offset:1px}
+#editor h2{font-size:11px;letter-spacing:1px;font-weight:600;text-transform:uppercase;color:#abc2d6;margin:0}
+#editor #reset{background:none;color:#88cfff;min-height:25px;font-size:12px;padding:0 3px}
+#editor #reset:hover{text-decoration:underline}
+#order{display:grid;gap:4px;margin-top:6px;min-height:152px;align-content:start}
+.ordered{display:flex;gap:3px;align-items:center;padding:3px 5px 3px 9px;background:#1c3347;border:1px solid #30475b;border-radius:9px}
+.ordered .index{color:#80cfff;font-weight:650;font-size:12px;width:18px}
+.ordered .picked{flex:1;font-weight:550}
+#editor .ordered button{width:30px;min-height:27px;color:#cae6f7;font-size:16px;background:transparent}
+#editor button:disabled{color:#87a0b1;opacity:.65;cursor:default}
+#editor .ordered button:disabled{opacity:.22}
+#pick{display:grid;gap:6px;grid-template-columns:repeat(2,minmax(0,1fr))}
+#editor .choose{display:flex;gap:6px;align-items:center;padding:6px 7px;text-align:left;font-size:12.5px;border:1px solid #2a4357;min-height:34px}
+.choose span{color:#9ec8e1;font-size:15px;text-align:center;width:16px;flex:none}
+#editor .choose[aria-pressed=true]{background:#234862;border-color:#5598c6;color:#f7fcff}
+#editor .choose[aria-pressed=true] span{color:#85d6ff;font-size:12px;font-weight:700}
+#editor .section h2.available{margin:16px 0 6px}
+#tip{margin:0 0 9px;color:#b8cadb;font-size:12px;line-height:1.35}
+#editor footer{border-top:1px solid #31465a;padding:12px 15px 14px;background:#152637}
+#editor label{display:flex;align-items:center;gap:7px;font-size:12.5px}
+#editor input{width:16px;height:16px;accent-color:#60c8ff;margin:0}
+#editor .buttons{margin-top:13px}
+#editor .buttons button{flex:1;padding:9px 12px;font-weight:600}
+#editor #save{background:#77cef9;color:#0a2335}
+#editor #save:hover{background:#9ce1ff}
+@media(max-height:550px){#editor header,#editor footer{padding-block:7px}#editor .buttons{margin-top:6px}#editor h1{font-size:16px}#barPreview{margin:4px 0;padding:4px;min-height:30px}}
+</style>
+</head>
+<body>
+<main>
+<section id="editor" aria-label="Menu bar settings" hidden>
+<header>
+<div class="line"><h1>Menu bar readings</h1><span id="limit"></span></div>
+<div id="barPreview" aria-live="polite">
+<svg id="barLogo" viewBox="0 0 24 24" aria-label="Wind icon"><path d="M2 8H13 A3 3 0 1 0 10 5 M2 12H19 A3 3 0 1 0 16 9 M4 16H13 A3 3 0 1 1 10 19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+<span id="barValues"></span>
+</div>
+<div id="legend"></div>
+</header>
+<div class="section" id="settingsScroll">
+<div class="line"><h2>Left to right</h2><button id="reset">Restore defaults</button></div>
+<div id="order"></div>
+<h2 class="available">Readings</h2>
+<div id="tip" role="status"></div>
+<div id="pick"></div>
+</div>
+<footer>
+<div class="line">
+<label><input type="checkbox" id="logoToggle">Show wind icon</label>
+<label><input type="checkbox" id="compactToggle">Compact labels</label>
+</div>
+<div class="line buttons"><button id="cancel">Cancel</button><button id="save">Save</button></div>
+</footer>
+</section>
+
+<div id="top"></div>
+<div id="body" tabindex="0" aria-label="Scrollable weather readings"></div>
+<div id="foot"></div>
+<div id="message" role="status" hidden></div>
+<div id="previewOptions" hidden>
+<h2>Sample dashboard</h2>
+<p>This offline preview uses simulated weather. In the Mac app, the gear opens station, display and network settings.</p>
+<button id="units">Switch to metric</button>
+<button id="precision">Toggle decimal places</button>
+<button id="dismiss">Back to sample data</button>
+</div>
+</main>
+<script>
+"use strict";
+const el=id=>document.getElementById(id);
+let previous="",previewMode=false,notice;
+let draft=null;
+function editBar(data){
+    if(draft)return;
+    draft={...data,keys:data.keys.slice()};
+    el("editor").hidden=false;
+    el("editor").parentElement.classList.add("editing");
+    el("settingsScroll").scrollTop=0;
+    redrawBar();
+}
+function leaveEditor(){
+    draft=null;
+    el("editor").hidden=true;
+    el("editor").parentElement.classList.remove("editing");
+}
+function barUpdate(action,key) {
+    if(!draft)return;
+    const a=draft.keys,i=a.indexOf(key);
+    if(action==="toggle"){
+        if(i>=0)a.splice(i,1);
+        else if(a.length<4 && draft.values.some(x=>x.key===key)) a.push(key);
+    }else if(action==="reset"){
+        draft.keys=["temp","gust"];draft.logo=true;draft.compact=false;
+    }else if(i>=0 && (action==="left"||action==="right")){
+        const j=i+(action==="left"?-1:1);
+        if(j>=0 && j<a.length)[a[i],a[j]]=[a[j],a[i]];
+    }
+    redrawBar();
+}
+function redrawBar() {
+    const {keys,values,logo,compact,sample}=draft;
+    const chosen=keys.map(k=>values.find(x=>x.key===k));
+    const preview=chosen.map(x=>compact?x.compact:x.normal).join("  ")|| (logo?"":"…");
+    el("barLogo").toggleAttribute("hidden",!logo);
+    const bar=el("barValues");
+    bar.textContent=preview;
+    bar.style.fontSize="13px";
+    const width=el("barPreview").clientWidth-(logo?40:16);
+    const wide=width>0 && bar.scrollWidth>width;
+    if(wide)bar.style.fontSize=Math.max(9,Math.floor(13*width/bar.scrollWidth))+"px";
+    el("legend").textContent=(sample?"Sample readings":"Station readings")+(wide?" · Long layout, try compact labels":preview.includes("*")?" · * Partial coverage":" · Menu bar preview");
+    el("limit").textContent=keys.length+" of 4";
+    el("compactToggle").checked=compact;
+    el("logoToggle").checked=logo;
+    el("tip").textContent=keys.length===4?"Remove a reading to make room for another.":"Select up to four. Use the arrows to change the order.";
+    el("order").innerHTML=chosen.map((x,i)=>{
+        const btn=(op,label,glyph,disable)=>'<button type="button" data-change="'+op+'" data-key="'+x.key+'" aria-label="'+label+' '+x.label+'" title="'+label+'" '+(disable?'disabled':'')+'>'+glyph+'</button>';
+        return '<div class="ordered"><span class="index">'+(i+1)+'</span><span class="picked">'+x.label+'</span>'+
+            btn("left","Move earlier","↑",!i)+btn("right","Move later","↓",i===chosen.length-1)+btn("toggle","Remove","×",false)+'</div>';
+    }).join("")||'<div style="color:#aac2d8;padding:7px 0">No readings selected</div>';
+    el("pick").innerHTML=values.map(x=>{
+        const i=keys.indexOf(x.key);
+        return '<button type="button" class="choose" data-change="toggle" data-key="'+x.key+'" aria-pressed="'+(i>=0)+'" '+
+            (i<0 && keys.length===4?'disabled':'')+'><span>'+(i<0?"+":i+1)+'</span>'+x.label+'</button>';
+    }).join("");
+}
+el("editor").addEventListener("click",event=>{
+    const b=event.target.closest("button[data-change]");
+    if(b && !b.disabled){
+        const {change,key}=b.dataset;
+        barUpdate(change,key);
+        if(event.detail===0){
+            const next=el("editor").querySelector('button[data-change="'+change+'"][data-key="'+key+'"]:enabled') || el("save");
+            next.focus();
+        }
+    }
+});
+el("logoToggle").onchange=e=>{draft.logo=e.target.checked;redrawBar();};
+el("compactToggle").onchange=e=>{draft.compact=e.target.checked;redrawBar();};
+el("reset").onclick=()=>barUpdate("reset");
+el("cancel").onclick=()=>send("cancelEdit");
+el("save").onclick=()=>{
+    if(!draft)return;
+    send("save:"+JSON.stringify({barFields:draft.keys,compact:draft.compact,showLogo:draft.logo}));
+};
+
+function paint(payload) {
+    const d=JSON.parse(payload);
+    if (d.editor) {editBar(d.editor);return;}
+    if (draft) leaveEditor();
+    const id=[d.station,d.state,d.mode].join("/");
+    if(id!==previous)el("body").scrollTop=0;
+    previous=id;
+    if(el("top").dataset.last!==d.top) {el("top").innerHTML=d.top;el("top").dataset.last=d.top;}
+    el("body").innerHTML=d.cards;
+    el("foot").innerHTML=d.footer;
+}
+function toast(str) {
+    const box=el("message");
+    box.textContent=str; box.hidden=false;clearTimeout(notice);
+    notice=setTimeout(()=>box.hidden=true,1400);
+}
+function send(action) {
+    if(previewMode) return window.previewClick(action);
+    if(action==="refresh") toast("Checking received packets…");
+    window.webkit.messageHandlers.tempest.postMessage(action);
+}
+function trigger(event) {
+    const target=event.target.closest("[data-cmd]");
+    if(target) {event.preventDefault();send(target.getAttribute("data-cmd"));}
+}
+document.addEventListener("click",trigger);
+document.addEventListener("keydown",e=>{
+    if(e.key==="Escape"){e.preventDefault();send(draft?"cancelEdit":"close");return;}
+    if(e.key==="Enter"||e.key===" ")trigger(e);
+});
+</script>
+<!-- SAMPLE -->
+</body></html>

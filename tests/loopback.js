@@ -2,6 +2,7 @@
 const fs = require("fs"), vm = require("vm"), assert = require("assert");
 const ctx = vm.createContext({});
 vm.runInContext(fs.readFileSync("source/weather.js", "utf8"),ctx);
+vm.runInContext(fs.readFileSync("source/panel.js","utf8"),ctx);
 assert.strictEqual(vm.runInContext(fs.readFileSync("tests/check.js","utf8"),ctx),"OK");
 const reports = fs.readFileSync(0, "utf8").trim().split("\n");
 assert.strictEqual(reports.length,6);

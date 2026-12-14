@@ -2,92 +2,116 @@
 
 ![TempestBar menu bar mockup showing 72°F and an 11 mph gust](docs/menu-bar.png)
 
-See the temperature and peak wind gust from your own Tempest weather station in the Mac menu bar. TempestBar listens to local broadcasts from your hub, so it works without internet access, a Tempest login or an API key.
+See up to **four readings from your Tempest weather station** in the Mac menu bar. Choose from 18 measurements, arrange them in any order and click to open a 14-tile dashboard with local history.
 
-**Have more than one station?** Leave every hub on UDP port 50222. Pick the outdoor sensor you want to follow and TempestBar remembers it. If that sensor goes offline, the app flags the reading as stale and keeps your selection.
+**Version 1.2.0** · macOS 12 or later · Apple silicon and Intel · [MIT license](LICENSE)
 
-**Version 1.1.0** · macOS 12 or later · Apple silicon and Intel
+[Download the source ZIP](https://github.com/n3bkv/TempestBar/archive/refs/heads/main.zip) · [Releases](https://github.com/n3bkv/TempestBar/releases) · [Report an issue](https://github.com/n3bkv/TempestBar/issues)
 
-## Install
+TempestBar listens for local broadcasts on UDP 50222. No internet connection, Tempest login or API key is needed to read your station. If several hubs share the same network, choose the outdoor sensor by its **ST-** serial number. TempestBar remembers that choice and flags stale reports if the sensor goes quiet.
 
-1. On GitHub, click **Code → Download ZIP**. Unzip the download and keep the folder intact.
-2. Open Terminal. If the folder is in Downloads, run the command below. If you saved it elsewhere, type `bash` followed by a space, drag `Install.command` into Terminal and press Return.
+## Install or upgrade
+
+1. Quit TempestBar and any running copy of TempestBar Beta. In 1.2.0, right-click the menu bar item and choose **Quit TempestBar**.
+2. Download the ZIP above or choose **Source code (zip)** on the release page. Unzip it in Downloads and keep the folder intact.
+3. Open Terminal, type `bash` followed by a space, drag **Install.command** from Finder into Terminal and press Return. You can also use the command that matches your extracted folder.
+
+   **Version 1.2.0 release ZIP**
+
+   ```bash
+   bash "$HOME/Downloads/TempestBar-1.2.0/Install.command"
+   ```
+
+   **Code → Download ZIP from main**
 
    ```bash
    bash "$HOME/Downloads/TempestBar-main/Install.command"
    ```
 
-3. If prompted, install [Apple’s free Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/) and run the command again. The installer builds the app on your Mac, runs its checks and opens it from `~/Applications`.
-4. Allow Local Network access and incoming connections if macOS asks.
+4. If prompted, install [Apple’s free Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/) and repeat step 3. The installer builds the app, signs it locally, runs its checks and opens `~/Applications/TempestBar.app`. The app is not notarized by Apple.
+5. Allow Local Network access and incoming connections if prompted. Right-click the menu bar item, find **Stations** and choose your **ST-** sensor. The hub serial and sender IP help identify it. The first full report may take a minute.
 
-The installer signs the app locally. The build is not notarized by Apple. No Homebrew, Python or Node installation is needed to run TempestBar.
+**Upgrading from 1.1.0?** Your station and saved preferences carry over. The installer backs up the old app under `~/Library/Application Support/TempestBar/Backups`.
 
-## Choose your station
+**Coming from the beta?** On first launch, 1.2.0 fills missing preferences from the beta and imports its available observation history if the regular app has no history file. Existing regular settings take priority. The separate beta app stays in place. Remove its Login Item if you set one up.
 
-Click the wind icon in the menu bar and look under **Stations**. Match the outdoor sensor’s **ST-** serial number. Each entry also shows the hub’s **HB-** serial and the sender’s IP address when available. A checkmark identifies your selection.
+## Choose your menu bar readings
 
-Choose **Name selected station…** to give it a nickname like *Backyard*. You can switch stations at any time. The first full report may take a minute to arrive.
+Right-click the menu bar item and select **Menu Bar Readings…** or click **Menu bar** at the bottom of the dashboard.
 
-## Customize the display
+1. Select up to four readings. If all four positions are full, click **×** to remove one.
+2. Use **↑** and **↓** to move readings earlier or later in the left-to-right display.
+3. Check the preview and click **Save**. The wind icon is optional and uses no reading slot. **Compact labels** saves space. **Restore defaults** brings back temperature and gust with the icon.
 
-Open **Display** and turn each item on or off independently. Changes take effect immediately and persist after you quit.
-
-| Option | What appears in the menu bar |
+| Layout | Example |
 | --- | --- |
-| Show Logo | Wind icon |
-| Show Temperature | **72°F** |
-| Show Wind Gust | **G 11 mph** |
+| Temperature and gust | `72°F  G 15 mph` |
+| Four readings | `72°F  W 5 mph  G 15 mph  48%` |
+| Compact | `72°  W5  G15  48%` |
+| Wind and direction | `NW  W5  Now6  G15` |
 
-For temperature alone, turn off **Show Logo** and **Show Wind Gust**. If you turn off all three, click **…** to reopen the menu. The dropdown still shows all available readings.
+Hover over the menu bar for full names and units. With every reading and the icon turned off, click **…** to reopen the dashboard.
 
-Choose °F or °C and wind speeds in mph, km/h, m/s or knots. **Compact menu bar** shortens the example above to **72° G11**. You can also show one decimal place.
+| Available readings | How to read them |
+| --- | --- |
+| Temperature, humidity, feels like, dew point and wet bulb | Degrees, %, FL, DP and WB. The last three are estimates. |
+| Average wind, wind gust, latest wind and wind direction | W is the report average. G is the peak three-second sample. Now is a rapid wind sample that expires after 15 seconds. Compass points show where the wind comes from. |
+| Pressure, UV index, solar radiation and brightness | Compact labels are P, UV, S and L. Pressure is measured at the station. |
+| Rain today, rain yesterday, rain rate and lightning | Compact labels are R, Y, Rate and ⚡. Lightning counts strikes over the last hour. An asterisk marks a partial total. |
+| Sensor voltage | Outdoor sensor battery voltage in volts. |
 
-## What does the gust mean?
+Under **Display**, choose °F or °C, wind units and decimal precision. Celsius also switches pressure, rain and lightning distance to hPa, mm and km. Wind speed can use mph, km/h, m/s or knots independently.
 
-In the illustration above, **G 11 mph** means the highest three-second wind sample in the latest station report was 11 mph. Click the menu bar to see the report interval, observation age and average wind. A recent wind sample can appear separately in the dropdown.
+## Explore the dashboard
 
-TempestBar uses the gust from the [Tempest UDP observation](https://weatherflow.github.io/Tempest/api/udp/v171/) (`obs_st`). A new `rapid_wind` sample never overwrites that gust or makes an old temperature reading appear fresh.
+<img align="right" width="285" src="docs/dashboard.png" alt="TempestBar dashboard with simulated readings and six-hour trend charts">
+
+**Click** the menu bar item to open the dashboard. Choose **1h**, **6h** or **24h** to change the trend window. Scroll through the cards on smaller screens. Click outside the panel to close it.
+
+**Right-click** or click the gear for station selection, nicknames, display options and network settings. Choose **Preview sample dashboard** to try the charts immediately. **Exit preview** returns to your station. Sample data stays out of your live menu bar and history.
+
+The panel refreshes about every five seconds. The circular arrow checks for pending broadcasts. Your hub controls the reporting interval.
+
+### Understanding the charts
+
+- **Light and precipitation** drive the header. A sun symbol indicates bright conditions. The sensor does not report cloud cover.
+- **Pressure** can differ from a nearby station adjusted to sea level. The trend appears when there is roughly three hours of data.
+- **Rain** follows your Mac’s local calendar. Today and yesterday use separate day boundaries. Rain rate shows the previous minute.
+- **Lightning** uses a fixed one-hour window. The distance is the average from the latest report with strikes in that window.
+- **Partial** means reports are missing and the total may be low. A dash means a reading is unavailable. Each chart uses its own vertical scale.
+
+<br clear="right">
 
 ## Troubleshooting
 
 | What you see | What to check |
 | --- | --- |
-| No stations | Connect the Mac and hub to the same broadcast network. Guest Wi-Fi, client isolation or separate VLANs can block discovery. Check **System Settings → Privacy & Security → Local Network** if available. |
-| Waiting… | The chosen sensor has yet to send a full report. Verify its serial and reopen the menu after a minute. This version supports Tempest sensors only, excluding older AIR and SKY pairs. |
-| Stale | Check the hub connection and Mac clock. One-minute reports expire after three minutes. For slower reports the timeout is the longer of three minutes or 2.5 report intervals. |
-| A dash in one reading | The sensor omitted that measurement or reported an invalid value. A missing gust is different from calm wind. |
-| UDP error | Check **Network** for the listening port. Run `lsof -nP -iUDP:50222` in Terminal to see whether another app has the port open. |
+| No sensors | Put the Mac and hub on the same broadcast network. Check Local Network permissions, firewall settings, guest Wi-Fi isolation and VLAN boundaries. Leave all hubs on UDP 50222. |
+| Waiting… | Verify the selected serial and allow a full report interval. This version supports Tempest sensors only. |
+| Stale | Check the hub connection and Mac clock. One-minute reports expire after three minutes. Slower reports expire after the longer of three minutes or 2.5 report intervals. |
+| UDP error | Run `lsof -nP -iUDP:50222` to check for another listener. If a collector has exclusive access and forwards packets, select its destination under **Network → Set listening port…**. |
+| Only a dot or gaps in a chart | Give the app time to collect observations. Missed reports during sleep or network outages leave gaps. |
 
-**Network → Restart listener** clears the readings and keeps the selected sensor. If another weather collector has exclusive use of port 50222 and forwards a copy of the original packets, choose its destination port under **Network → Set listening port…**.
+**Network → Restart listener** clears current readings and preserves history and your sensor selection. To restart the app, run `open "$HOME/Applications/TempestBar.app"`. To start it automatically, add it to Login Items.
 
-## Restart, update or remove
+## Privacy and removal
 
-- **Restart** by opening `~/Applications/TempestBar.app` in Finder or running `open ~/Applications/TempestBar.app` in Terminal.
-- **Start at login** by adding the app to your Mac’s Login Items.
-- **Update** by quitting TempestBar and repeating the installation steps. The installer backs up the previous app under `~/Library/Application Support/TempestBar/Backups` and preserves your preferences.
-- **Roll back** by quitting the app, moving the new build out of `~/Applications` and restoring the backup there as `TempestBar.app`.
-- **Remove** by quitting the app, removing its Login Item if you added one and moving the app to Trash. To clear saved preferences too, run `defaults delete local.tempestbar.mac` after quitting.
+The app listens locally and sends no weather data to external services. It stores preferences locally and keeps about 50 hours of one-minute observations per sensor for up to eight sensors in `~/Library/Application Support/TempestBar/observations.json`. The file contains sensor serials. Please redact serials and local IP addresses before sharing logs or screenshots.
 
-## Privacy
-
-TempestBar receives local IPv4 UDP broadcasts. It keeps weather readings in memory and stores your selected serial, nicknames, listening port and display settings in local preferences. It sends no weather data to external services.
-
-Please remove sensor serials and local IP addresses from screenshots and logs before posting a public issue.
+To roll back, quit the app, move the new build out of Applications and restore the dated backup as `TempestBar.app`. To uninstall, quit, remove its Login Item and move the app to Trash. To remove history and backups too, review and remove the TempestBar support folder. To clear preferences, run `defaults delete local.tempestbar.mac` after quitting.
 
 ## Developer checks
 
-The installer runs `tests/check.js` in Apple’s JavaScriptCore and checks the menu bar text through the native bridge. The tests cover all eight display combinations in regular and compact mode.
-
-An optional Linux test sends six simulated broadcasts from two sensors to the loopback broadcast address. It checks station selection, stale readings and switching between sensors. From the project root on an isolated Linux host with GCC, Node.js and UDP 50222 available, run the following commands.
+The installer runs JavaScriptCore tests and a native bridge check before replacing the installed app. An optional Linux test sends simulated reports from two stations to the loopback broadcast address. From the project root on an isolated machine with GCC, Node.js and UDP 50222 free, run the following commands.
 
 ```bash
 gcc -std=gnu17 -Wall -Wextra tests/udp_loopback.c -o ./udp-check
 ./udp-check | node tests/loopback.js
 ```
 
-The simulated tests passed on Linux. The macOS interface and live station behavior still need verification on a Mac.
+The simulated checks passed on Linux. Native macOS operation and live hub reception still need verification on a Mac.
 
----
+[Tempest UDP reference](https://weatherflow.github.io/Tempest/api/udp/v171/) · [Heat index](https://www.weather.gov/ctp/heat) · [Wind chill](https://www.weather.gov/safety/cold-faqs) · [Humidity formulas](https://www.weather.gov/media/epz/mesonet/CWOP-WMO8.pdf#page=119)
 
 TempestBar is an independent project unaffiliated with WeatherFlow or Tempest.
 

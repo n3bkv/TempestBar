@@ -64,3 +64,105 @@
     resetWeather("");
     return "OK";
 })();
+
+(function(){
+    function check(ok,name){if(!ok)throw Error("Dashboard failed: "+name);}
+    const sn="ST-00000091", alt="ST-00000092";
+    const midnight=+new Date(2026,11,14)/1000,now=midnight+180;
+    function row(time,rain,strikes,t=30) {
+        return [time,0,2,5,339,3,1017.9,t,73,17425,2,146,rain,0,34,strikes,2.5,1];
+    }
+    function send(sensor,obs,clock=now){
+        return receive(JSON.stringify({serial_number:sensor,type:"obs_st",obs}),"192.0.2.11",clock);
+    }
+    function read(clock=now,opts={}){return dashboard(clock,opts,6,false,50222);}
+    function field(d,key){return d.cards.find(c=>c.key===key);}
+    resetWeather(sn);
+    historyBySensor.clear();
+    send(alt,[row(now,123,24,10)]);
+    check(read().state==="Waiting for data","independent sensors");
+    const a=row(midnight,25.4,2),b=row(midnight+60,2.54,1),c=row(now,0,4);
+    send(sn,[c,a,b]);send(sn,[b,c]);
+    const d=read();
+    check(d.cards.length===14 && d.temp==="86" && d.feels==="96","header and tiles");
+    check(field(d,"yesterday").value==="1.00","midnight report goes to prior day");
+    check(field(d,"today").value==="0.10" && field(d,"today").note==="Partial coverage","partial rain and dedup");
+    check(field(d,"dir").value==="NNW" && field(d,"pressure").value==="30.06","direction and pressure");
+    check(field(d,"strikes").value==="7" && field(d,"strikes").note.startsWith("Partial"),"strike total");
+    check(field(d,"dew").value==="76" && field(d,"wet").value==="79","dew and wet bulb");
+    check(Math.abs(wet(20,100,1013)-20)<1e-4 && Math.abs(dew(20,100)-20)<1e-4,"saturated air");
+    check(wet(20,50,null)===null && dew(20,0)===null && feels(-5,55,8)<-5,"limits and wind chill");
+    check(field(read(now,{celsius:true,wind:"km/h"}),"wind").value==="7","metric speed");
+    check(read(now+181).state==="Stale" && !read(now+181).cards,"no stale data displayed");
+    check(dashboard(now,{},1,true,50222).state==="UDP error","listener fault");
+    send(sn,[row(midnight+120,0,0)]);
+    check(field(read(),"today").note==="Recorded","backfill");
+    const dumped=historyJSON();
+    resetWeather(sn);historyBySensor.clear();
+    check(restoreHistory(dumped,now) && read().state==="Waiting for data","cache does not imply live data");
+    send(sn,[c]);
+    check(field(read(),"today").value==="0.10","restart");
+    const injected=JSON.parse(panelJSON(now,{names:{[sn]:"<img src=x />"}},1,false,50222,false));
+    check(!injected.top.includes("<img") && injected.top.includes("&lt;img"),"escaped nickname");
+    check(JSON.parse(panelJSON(now,{},6,false,50222,true)).mode===true && historyJSON()===dumped,"sample data isolated");
+    const later=now+3600;
+    send(sn,[row(later,0,0)],later);
+    check(field(read(later),"strikes").value==="0","one-hour expiry");
+    const r=row(later+60,0,0);r[8]=r[12]=r[10]=r[15]=null;
+    send(sn,[r],later+60);
+    const absent=read(later+60);
+    for (const key of ["dew","wet","humidity","uv","rain"])check(field(absent,key).value==="–","null "+key);
+    resetWeather("");historyBySensor.clear();historyDirty=false;
+    return "OK";
+})();
+
+(function(){
+    function check(ok,msg){ if(!ok)throw Error("Menu bar: "+msg); }
+    const sn="ST-00000091", alt="ST-00000092", now=+new Date(2026,11,14,12,10)/1000;
+    const packet=(sensor,temp,humidity)=>JSON.stringify({type:"obs_st",serial_number:sensor,
+        obs:[[now-86400,0,2,4,301,3,1004,18,61,500,1,88,5.08,1,30,4,2.31,1],
+        [now,0,2,5,339,3,1017.9,temp,humidity,17425,2,146,2.54,1,34,7,2.5,1]]});
+    const show=(barFields,extra={},when=now)=>snapshot(when,{barFields,...extra});
+    const incoming=()=>receive(JSON.stringify({type:"rapid_wind",serial_number:sn,ob:[now,3,31]}),"192.0.2.12",now);
+    resetWeather(sn);historyBySensor.clear();
+    receive(packet(sn,30,73),"192.0.2.12",now);incoming();
+    receive(packet(alt,12,25),"192.0.2.12",now);
+    const four=["temp","wind","gust","humidity"];
+    check(show(four).title==="86°F  W 4 mph  G 11 mph  73%","ordered four");
+    check(show(four,{compact:true}).title==="86°  W4  G11  73%","compact four");
+    check(show(four,{celsius:true,wind:"km/h",tenths:true}).title==="30.0°C  W 7.2 km/h  G 18.0 km/h  73.0%","metric");
+    check(show(["dir","wind","rapid","gust"]).title==="NNW  W 4 mph  Now 7 mph  G 11 mph","wind types");
+    check(show(["rapid","gust"],{},now+16).title==="Now – mph  G 11 mph","rapid expiry");
+    check(show(["today","yesterday","rain","strikes"]).title==="Rain 0.10* in  Yday 0.20* in  0.10 in/min  ⚡ 7*/h","partial totals");
+    check(show(["feels","wet","dew","pressure"]).title==="FL 96°F  WB 79°F  DP 76°F  30.06 inHg","estimates");
+    check(show(["uv","solar","lux","battery"]).title==="UV 2.0  146 W/m²  17425 lux  2.50 V","light and battery");
+    check(show(["humidity","temp","humidity","wind","gust","dir"]).title==="73%  86°F  W 4 mph  G 11 mph","cap and uniqueness");
+    check(show(["toString","__proto__","temp"]).title==="86°F","unknown fields");
+    check(show([]).title==="" && show([],{showLogo:false}).title==="…","fallback");
+    check(show(["temp"],{showTemp:false}).title==="86°F","selection overrides old switches");
+    check(show(four,{},now+181).title==="Stale","stale values");
+    check(snapshot(now,{barFields:four},true).title==="UDP error","network error");
+    const input=fields=>"save:"+JSON.stringify({barFields:fields,showLogo:false,compact:true});
+    const conf=savedBarSettings(input(four));
+    check(snapshot(now,conf).title==="86°  W4  G11  73%" && !conf.showLogo,"settings round trip");
+    for(const bad of [["wind","wind"],["bad"],["__proto__"],[...four,"dir"],["temp",null]])check(savedBarSettings(input(bad))===null,"reject invalid choices");
+    check(savedBarSettings("save:{")===null,"bad JSON");
+    check(savedBarSettings(input([])).barFields.length===0,"empty selection");
+    const model=JSON.parse(panelJSON(now,conf,6,false,50222,false,true)).editor;
+    check(model.values.length===18 && model.keys.join()===four.join() && !model.sample,"editor with live data");
+    for(const v of model.values){
+        check(show([v.key],{showLogo:false}).title===v.normal && show([v.key],{compact:true}).title===v.compact,"preview parity "+v.key);
+        check(!/NaN|undefined|–/.test(v.normal),"unusable live field "+v.key);
+    }
+    selectSensor(alt);
+    check(show(["humidity","temp"]).title==="25%  54°F","switch sensor");
+    resetWeather(sn);historyBySensor.clear();
+    check(show(four).title==="Waiting…" && editorData(now,{}).sample,"no sample leakage");
+    incoming();
+    check(show(["rapid"]).title==="Now 7 mph","fresh rapid wind before report");
+    const miss=JSON.parse(packet(sn,null,43));miss.obs[1][3]=null;miss.obs[1][10]=null;
+    receive(JSON.stringify(miss),"192.0.2.12",now);
+    check(show(["humidity","temp","gust","uv"]).title==="43%  –°F  G – mph  UV –","partial station reading");
+    resetWeather("");historyBySensor.clear();historyDirty=false;barTotalsCache=null;
+    return "OK";
+})();

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-echo "TempestBar 1.1.0  |  Local installation"
+echo "TempestBar 1.2.0  |  Local installation"
 if [[ "$(uname -s)" != Darwin ]]; then
     echo "Run this installer on a Mac with macOS 12 or later."
     exit 1
@@ -34,10 +34,11 @@ trap 'rm -rf "$work"' EXIT
 app="$work/TempestBar.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp source/Info.plist "$app/Contents/Info.plist"
+cp source/panel.js source/dashboard.html "$app/Contents/Resources/"
 cp source/weather.js "$app/Contents/Resources/weather.js"
 echo "Building the native menu bar app for this Mac…"
 /usr/bin/xcrun --sdk macosx clang -O2 -fobjc-arc -Wall -mmacosx-version-min=12.0 \
-    -framework Cocoa -framework JavaScriptCore source/main.m -o "$app/Contents/MacOS/TempestBar"
+    -framework WebKit -framework Cocoa -framework JavaScriptCore source/main.m -o "$app/Contents/MacOS/TempestBar"
 /usr/bin/plutil -lint "$app/Contents/Info.plist"
 /usr/bin/codesign --force --sign - --identifier local.tempestbar.mac "$app"
 /usr/bin/codesign --verify --strict "$app"
@@ -58,5 +59,5 @@ if ! mv "$app" "$dest"; then
     exit 1
 fi
 echo "Installed at $dest"
-echo "Allow Local Network access if prompted. Open Display to customize the menu bar."
+echo "Allow Local Network access if prompted. Right-click the status item and choose Menu Bar Readings…"
 /usr/bin/open "$dest"

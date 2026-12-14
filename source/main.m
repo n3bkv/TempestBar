@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #import <JavaScriptCore/JavaScriptCore.h>
+#import <WebKit/WebKit.h>
 #include <string.h>
 #include <stdio.h>
 #include "udp.h"
@@ -14,11 +15,25 @@ static JSContext *engine(void) {
         NSLog(@"Weather module could not load: %@", js.exception);
         return nil;
     }
+    NSURL *panel = [[NSBundle mainBundle] URLForResource:@"panel" withExtension:@"js"];
+    NSString *renderer = panel ? [NSString stringWithContentsOfURL:panel encoding:NSUTF8StringEncoding error:NULL] : nil;
+    if (!renderer) return nil;
+    [js evaluateScript:renderer];
+    if (js.exception || js[@"panelJSON"].isUndefined) return nil;
     return js;
 }
 
-@interface WeatherApp : NSObject <NSApplicationDelegate, NSMenuDelegate>
+@interface WeatherApp : NSObject <NSApplicationDelegate, NSMenuDelegate, WKNavigationDelegate, WKScriptMessageHandler, NSPopoverDelegate>
 @property(strong) NSStatusItem *item;
+@property(strong) NSPopover *popover;
+@property(strong) WKWebView *web;
+@property(copy) NSString *cacheFile;
+@property BOOL webReady;
+@property BOOL preview;
+@property BOOL editingBar;
+@property NSInteger hours;
+@property double lastDraw;
+@property double lastSave;
 @property(strong) NSImage *windImage;
 @property(strong) NSMenu *menu;
 @property(strong) JSContext *js;
@@ -36,7 +51,13 @@ static JSContext *engine(void) {
 @implementation WeatherApp
 - (NSString *)sensor { return [self.prefs stringForKey:@"sensor"] ?: @""; }
 - (NSDictionary *)options {
-    return @{@"showLogo":@([self.prefs boolForKey:@"showLogo"]),
+    NSArray *fields = [self.prefs arrayForKey:@"barFields"];
+    if (!fields) {
+        BOOL t = [self.prefs boolForKey:@"showTemp"], g = [self.prefs boolForKey:@"showGust"];
+        fields = t ? (g ? @[@"temp",@"gust"] : @[@"temp"]) : (g ? @[@"gust"] : @[]);
+    }
+    return @{@"barFields":fields,
+             @"showLogo":@([self.prefs boolForKey:@"showLogo"]),
              @"showTemp":@([self.prefs boolForKey:@"showTemp"]),
              @"showGust":@([self.prefs boolForKey:@"showGust"]),
              @"celsius":@([self.prefs boolForKey:@"celsius"]),
@@ -58,6 +79,35 @@ static JSContext *engine(void) {
     }
     self.prefs = NSUserDefaults.standardUserDefaults;
     [self.prefs registerDefaults:@{@"showLogo":@YES, @"showTemp":@YES, @"showGust":@YES}];
+    // Keep every saved stable preference. Beta users can bring over a layout
+    // and chart settings that did not exist in 1.1.0.
+    BOOL firstUpgrade = ![self.prefs boolForKey:@"checkedBeta120"];
+    if (firstUpgrade) {
+        NSDictionary *current = [self.prefs persistentDomainForName:@"local.tempestbar.mac"];
+        NSDictionary *prior = [self.prefs persistentDomainForName:@"local.tempestbar.beta"];
+        for (NSString *key in @[@"barFields",@"chartHours",@"sensor",@"names",@"port",@"celsius",@"wind",
+                                @"compact",@"tenths",@"showLogo",@"showTemp",@"showGust"]) {
+            if (!current[key] && prior[key]) [self.prefs setObject:prior[key] forKey:key];
+        }
+    }
+    self.hours = [self.prefs integerForKey:@"chartHours"];
+    if (self.hours != 1 && self.hours != 24) self.hours = 6;
+    NSString *folder = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/TempestBar"];
+    [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL];
+    self.cacheFile = [folder stringByAppendingPathComponent:@"observations.json"];
+    NSString *cache = [NSString stringWithContentsOfFile:self.cacheFile encoding:NSUTF8StringEncoding error:NULL];
+    BOOL importingHistory = NO;
+    if (firstUpgrade && ![NSFileManager.defaultManager fileExistsAtPath:self.cacheFile]) {
+        NSString *betaPath = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/TempestBarBeta/observations.json"];
+        cache = [NSString stringWithContentsOfFile:betaPath encoding:NSUTF8StringEncoding error:NULL];
+        importingHistory = cache != nil;
+    }
+    BOOL restored = cache && [[self.js[@"restoreHistory"] callWithArguments:@[cache, @(NSDate.date.timeIntervalSince1970)]] toBool];
+    if (restored && importingHistory) {
+        self.js[@"historyDirty"] = @YES;
+        [self saveHistory];
+    }
+    if (firstUpgrade) [self.prefs setBool:YES forKey:@"checkedBeta120"];
     self.port = [self.prefs integerForKey:@"port"];
     if (self.port < 1024 || self.port > 65535) self.port = 50222;
     self.item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
@@ -66,7 +116,10 @@ static JSContext *engine(void) {
     self.menu = [[NSMenu alloc] initWithTitle:@"TempestBar"];
     self.menu.delegate = self;
     self.menu.autoenablesItems = NO;
-    self.item.menu = self.menu;
+    self.item.button.target = self;
+    self.item.button.action = @selector(statusClick:);
+    [self.item.button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
+    [self preparePanel];
     [self restart:nil];
     NSTimer *timer = [NSTimer timerWithTimeInterval:1.0 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
     timer.tolerance = 0.2;
@@ -75,6 +128,7 @@ static JSContext *engine(void) {
                                                          name:NSWorkspaceDidWakeNotification object:nil];
 }
 - (void)applicationWillTerminate:(NSNotification *)note {
+    [self saveHistory];
     if (self.sock >= 0) close(self.sock);
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
 }
@@ -119,10 +173,134 @@ static JSContext *engine(void) {
     NSCellImagePosition pos = !logo ? NSNoImage : (title.length ? NSImageLeft : NSImageOnly);
     if (button.imagePosition != pos) button.imagePosition = pos;
     if (![title isEqualToString:button.title]) button.title = title;
-    NSArray *info = self.viewData[@"info"];
+    NSArray *info = self.viewData[@"barInfo"] ?: self.viewData[@"info"];
     button.toolTip = self.problem ?: [NSString stringWithFormat:@"%@\n%@", self.viewData[@"heading"], [info componentsJoinedByString:@"\n"]];
+    if (now-self.lastSave>15 && [self.js[@"historyDirty"] toBool]) [self saveHistory];
+    if (self.popover.isShown && !self.editingBar && (now-self.lastDraw>=5 || !timer)) [self drawPanel];
     if (self.menuOpen && !self.menu.highlightedItem && [self.viewData[@"rows"] count] > self.listedStations)
         [self menuNeedsUpdate:self.menu];
+}
+
+- (void)saveHistory {
+    if (!self.cacheFile || ![self.js[@"historyDirty"] toBool]) return;
+    NSString *data = [[self.js[@"historyJSON"] callWithArguments:@[]] toString];
+    self.lastSave = NSDate.date.timeIntervalSince1970;
+    if ([data writeToFile:self.cacheFile atomically:YES encoding:NSUTF8StringEncoding error:NULL])
+        self.js[@"historyDirty"] = @NO;
+    else NSLog(@"TempestBar could not save weather history.");
+}
+- (void)preparePanel {
+    WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+    config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+    [config.userContentController addScriptMessageHandler:self name:@"tempest"];
+    self.web = [[WKWebView alloc] initWithFrame:NSMakeRect(0,0,380,720) configuration:config];
+    self.web.navigationDelegate = self;
+    NSViewController *vc = [NSViewController new];
+    vc.view = self.web;
+    self.popover = [NSPopover new];
+    self.popover.delegate = self;
+    self.popover.behavior = NSPopoverBehaviorTransient;
+    self.popover.animates = NO;
+    self.popover.contentViewController = vc;
+    self.popover.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    [self loadPanel];
+}
+- (void)loadPanel {
+    self.webReady = NO;
+    NSURL *url = [[NSBundle mainBundle] URLForResource:@"dashboard" withExtension:@"html"];
+    NSString *html = url ? [NSString stringWithContentsOfURL:url encoding:NSUTF8StringEncoding error:NULL] : nil;
+    [self.web loadHTMLString:html ?: @"Dashboard unavailable. Right-click the menu bar item for settings." baseURL:nil];
+}
+- (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
+    self.webReady = YES;
+    [self drawPanel];
+}
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView { [self loadPanel]; }
+- (void)drawPanel {
+    if (!self.webReady || !self.popover.isShown) return;
+    self.lastDraw = NSDate.date.timeIntervalSince1970;
+    [self sizePanel];
+    NSString *json = [[self.js[@"panelJSON"] callWithArguments:@[@(self.lastDraw),self.options,@(self.hours),
+                       @(self.problem != nil),@(self.port),@(self.preview),@(self.editingBar)]] toString];
+    if (!json.length || ![json hasPrefix:@"{"]) return;
+    [self.web callAsyncJavaScript:@"window.paint(payload)" arguments:@{@"payload":json} inFrame:nil
+                 inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+}
+- (void)sizePanel {
+    NSScreen *screen = self.item.button.window.screen ?: NSScreen.mainScreen;
+    BOOL hasReport = self.preview || (!self.problem && [self.viewData[@"hasFreshReport"] boolValue]);
+    CGFloat preferred = self.editingBar ? 830.0 : (hasReport ? 981.0 : 387.0);
+    CGFloat height = MIN(preferred, MAX(330.0, screen.visibleFrame.size.height - 56.0));
+    if (self.popover.contentSize.height != height || self.popover.contentSize.width != 380)
+        self.popover.contentSize = NSMakeSize(380,height);
+}
+- (void)showPanel {
+    NSStatusBarButton *b = self.item.button;
+    [self sizePanel];
+    [self.popover showRelativeToRect:b.bounds ofView:b preferredEdge:NSMinYEdge];
+    [self drawPanel];
+}
+- (void)popoverDidClose:(NSNotification *)notification {
+    self.editingBar = NO;
+    if (self.webReady) [self.web evaluateJavaScript:@"if (draft) leaveEditor()" completionHandler:nil];
+}
+- (void)openBarEditor:(id)sender {
+    self.editingBar = YES;
+    if (self.popover.isShown) [self drawPanel];
+    else [self showPanel];
+}
+- (void)showSettings {
+    if (self.popover.isShown) [self.popover close];
+    [self menuNeedsUpdate:self.menu];
+    NSStatusBarButton *b = self.item.button;
+    [self.menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,NSMaxY(b.bounds)+3) inView:b];
+}
+- (void)statusClick:(id)sender {
+    NSEvent *event = NSApp.currentEvent;
+    if (event.type == NSEventTypeRightMouseUp || (event.modifierFlags & NSEventModifierFlagControl)) {
+        [self showSettings];
+    } else if (self.popover.isShown) {
+        [self.popover close];
+    } else {
+        [self tick:nil];
+        [self showPanel];
+    }
+}
+- (void)toggleExample:(id)sender {
+    self.preview = !self.preview;
+    if (!self.popover.isShown) [self showPanel];
+    else [self drawPanel];
+}
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
+    if (![message.body isKindOfClass:NSString.class]) return;
+    NSString *cmd = message.body;
+    if ([cmd isEqualToString:@"configure"]) {
+        [self openBarEditor:nil];
+    } else if ([cmd isEqualToString:@"cancelEdit"]) {
+        self.editingBar = NO;
+        [self drawPanel];
+    } else if (self.editingBar && [cmd hasPrefix:@"save:"] && cmd.length < 512) {
+        JSValue *value = [self.js[@"savedBarSettings"] callWithArguments:@[cmd]];
+        if (value.isNull || value.isUndefined) return;
+        NSDictionary *settings = [value toDictionary];
+        if (![settings[@"barFields"] isKindOfClass:NSArray.class]) return;
+        for (NSString *k in @[@"barFields",@"showLogo",@"compact"])
+            [self.prefs setObject:settings[k] forKey:k];
+        self.editingBar = NO;
+        [self tick:nil];
+    } else if ([cmd isEqualToString:@"settings"]) {
+        [self performSelector:@selector(showSettings) withObject:nil afterDelay:0.0];
+    } else if ([cmd isEqualToString:@"demo"]) {
+        [self toggleExample:nil];
+    } else if ([cmd isEqualToString:@"close"]) {
+        [self.popover close];
+    } else if ([cmd isEqualToString:@"refresh"]) {
+        [self tick:nil];
+    } else if ([@[@"1",@"6",@"24"] containsObject:cmd]) {
+        self.hours = cmd.integerValue;
+        [self.prefs setInteger:self.hours forKey:@"chartHours"];
+        [self drawPanel];
+    }
 }
 
 - (NSMenuItem *)row:(NSString *)label action:(SEL)action inMenu:(NSMenu *)menu {
@@ -160,21 +338,18 @@ static JSContext *engine(void) {
     }
     if (self.sensor.length) [self row:@"Name selected station…" action:@selector(renameStation:) inMenu:menu];
     [menu addItem:NSMenuItem.separatorItem];
+    [self row:@"Menu Bar Readings…" action:@selector(openBarEditor:) inMenu:menu];
     NSMenu *display = [[NSMenu alloc] initWithTitle:@"Display"];
     display.autoenablesItems = NO;
     NSMenuItem *displayItem = [self row:@"Display" action:NULL inMenu:menu];
     displayItem.enabled = YES;
     displayItem.submenu = display;
     NSDictionary *options = self.options;
-    NSDictionary *switches = @{@"showLogo":@"Show Logo",
-                               @"showTemp":@"Show Temperature",
-                               @"showGust":@"Show Wind Gust"};
-    for (NSString *key in @[@"showLogo",@"showTemp",@"showGust"]) {
-        NSMenuItem *item = [self row:switches[key] action:@selector(changeDisplay:) inMenu:display];
-        BOOL on = [options[key] boolValue];
-        item.state = on ? NSControlStateValueOn : NSControlStateValueOff;
-        item.representedObject = @[key, @(!on)];
-    }
+    [self row:@"Menu Bar Readings…" action:@selector(openBarEditor:) inMenu:display];
+    NSMenuItem *logoSwitch = [self row:@"Show Logo" action:@selector(changeDisplay:) inMenu:display];
+    BOOL showLogo = [options[@"showLogo"] boolValue];
+    logoSwitch.state = showLogo ? NSControlStateValueOn : NSControlStateValueOff;
+    logoSwitch.representedObject = @[@"showLogo", @(!showLogo)];
     for (NSString *key in @[@"celsius",@"wind",@"tenths",@"compact"]) {
         NSArray *values;
         NSArray *labels;
@@ -206,11 +381,14 @@ static JSContext *engine(void) {
     [self row:@"Restart listener" action:@selector(restart:) inMenu:net];
     [self row:@"Connection help…" action:@selector(helpNetwork:) inMenu:net];
     [menu addItem:NSMenuItem.separatorItem];
+    [self row:(self.preview ? @"Exit sample preview" : @"Preview sample dashboard") action:@selector(toggleExample:) inMenu:menu];
     [self row:@"Quit TempestBar" action:@selector(quit:) inMenu:menu].keyEquivalent = @"q";
 }
 - (void)choose:(NSMenuItem *)item {
+    self.preview = NO;
     [self.prefs setObject:item.representedObject forKey:@"sensor"];
     [self.js[@"selectSensor"] callWithArguments:@[self.sensor]];
+    [self performSelector:@selector(showPanel) withObject:nil afterDelay:0.1];
     [self tick:nil];
 }
 - (void)changeDisplay:(NSMenuItem *)item {
@@ -295,7 +473,18 @@ int main(int argc, const char *argv[]) {
                 NSLog(@"Visibility check failed: %@", view);
                 return 1;
             }
-            puts("Weather and native display checks passed.");
+            JSValue *panel = [js[@"panelJSON"] callWithArguments:@[@1800000000, settings, @6, @NO, @50222, @NO]];
+            if (![[panel toString] containsString:@"HUMIDITY"] || ![[panel toString] containsString:@"WET BULB"]) {
+                NSLog(@"Dashboard self-test failed: %@", js.exception);
+                return 1;
+            }
+            NSDictionary *four = @{@"barFields":@[@"dir",@"wind",@"temp",@"gust"], @"compact":@YES};
+            view = [[js[@"snapshot"] callWithArguments:@[@1800000000, four, @NO]] toDictionary];
+            if (![view[@"title"] isEqualToString:@"N  W4  68°  G11"]) {
+                NSLog(@"Four-field bridge check failed: %@", view);
+                return 1;
+            }
+            puts("Weather, dashboard and menu bar selection checks passed.");
             return 0;
         }
         NSApplication *app = NSApplication.sharedApplication;
